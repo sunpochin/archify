@@ -9,7 +9,10 @@ function annotatedPath(instancePath, data) {
   let hint = null;
   for (const seg of instancePath.split('/').slice(1)) {
     if (node == null || typeof node !== 'object') break;
-    node = node[/^\d+$/.test(seg) ? Number(seg) : seg];
+    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') break;
+    const key = /^\d+$/.test(seg) ? Number(seg) : seg;
+    if (!Object.prototype.hasOwnProperty.call(node, key)) break;
+    node = Reflect.get(node, key);
     if (node && typeof node === 'object' && !Array.isArray(node)) {
       const tag = node.id ?? node.label;
       if (tag != null) hint = String(tag);
