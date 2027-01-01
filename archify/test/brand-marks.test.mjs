@@ -675,4 +675,48 @@ test('viewer exposes brand identity to Passport and Finder while keeping source 
   assert.match(template, /sourceSearch \+ ' ' \+ text\)\.toLowerCase\(\) \+ ' ' \+ brand\.toLowerCase\(\)/);
 });
 
+// 確保重構後的 attribute() 不會把 data-rel / foo:rel / 屬性值內的字串誤判為真正的 rel 或 href
+test('capture ignores decoy rel and href attributes when discovering icons', async () => {
+  const icon = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  let decoyHits = 0;
+  let realHits = 0;
+  const server = http.createServer((request, response) => {
+    if (request.url === '/decoy.png') {
+      decoyHits += 1;
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    if (request.url === '/real.png') {
+      realHits += 1;
+      response.writeHead(200, { 'content-type': 'image/png' });
+      response.end(icon);
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    response.end([
+      '<!doctype html><title>Attribute test</title>',
+      '<link data-rel="icon" type="image/png" href="/decoy.png">',
+      '<link foo:rel="icon" type="image/png" href="/decoy.png">',
+      '<link title=\'rel="icon" href="/decoy.png"\' href="/decoy.png">',
+      '<link rel="icon" type="image/png" data-href="/decoy.png" href="/real.png">',
+    ].join(''));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    const capture = await runCliAsync(
+      ['brands', 'capture', `http://127.0.0.1:${address.port}/`, '--json'],
+      { ARCHIFY_BRAND_ALLOW_PRIVATE: '1' },
+    );
+    assert.equal(capture.status, 0, capture.stderr || capture.stdout);
+    const receipt = JSON.parse(capture.stdout);
+    assert.equal(receipt.evidence.contentType, 'image/png');
+    assert.equal(decoyHits, 0);
+    assert.equal(realHits, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));

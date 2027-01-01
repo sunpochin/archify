@@ -550,3 +550,32 @@ test('compare commit preflights both targets before replacing a trusted pair', (
   assert.equal(failure.diagnostics[0].code, 'delta/commit-target');
   assert.equal(failure.diagnostics[0].evidence.targetType, 'directory');
 });
+
+// 確保 reviewTargetTags 不會將前綴命名空間屬性或單引號字串內的文字誤判為真正的 data-node-id，且 HTML 跳脫保持完整
+test('validateArchitectureDeltaHtml rejects decoy node-id attributes and preserves HTML escaping', () => {
+  const html = fs.readFileSync(checkedArtifact, 'utf8');
+  const receipt = read(checkedReceipt);
+  const changed = receipt.changes.components.find((entry) => entry.status === 'changed');
+  assert.ok(changed, 'expected a changed component in checked fixture');
+
+  const decoyHtml = html.replaceAll(
+    `data-node-id="${changed.id}"`,
+    `data-other-data-node-id="${changed.id}" foo:data-node-id="${changed.id}" data-note='data-node-id="${changed.id}"'`,
+  );
+  assert.throws(
+    () => validateArchitectureDeltaHtml(decoyHtml, receipt),
+    (error) => error instanceof ArchitectureDeltaError
+      && error.details?.failures?.some((msg) => msg.includes(`missing Delta identity component:${changed.id}`)),
+  );
+
+  const head = read(headFixture);
+  head.components.find((component) => component.id === 'queue').sublabel = '<script>"x"&\'y\'</script>';
+  const headPath = path.join(tmp, 'escaped-sublabel-head.json');
+  const output = path.join(tmp, 'escaped-sublabel-delta.html');
+  fs.writeFileSync(headPath, JSON.stringify(head));
+  const result = run(['compare', 'architecture', baseFixture, headPath, output, '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  const rendered = fs.readFileSync(output, 'utf8');
+  assert.ok(rendered.includes('&lt;script&gt;&quot;x&quot;&amp;&#39;y&#39;&lt;/script&gt;'));
+  assert.equal(rendered.includes('<script>"x"&\'y\'</script>'), false);
+});

@@ -324,8 +324,16 @@ export function compareArchitecture(base, head, evidence = {}) {
   };
 }
 
+const HTML_ESCAPE_LOOKUP = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
 function esc(value) {
-  return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+  return String(value ?? '').replace(/[&<>"']/g, (match) => HTML_ESCAPE_LOOKUP[match]);
 }
 
 const safeJson = (value) => JSON.stringify(value, null, 2).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026');
@@ -480,13 +488,24 @@ export function annotateArchitectureSideSvg(svg, receipt, side) {
 }
 
 function elementById(svg, kind, id) {
-  const safe = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (kind === 'node') {
     const range = nodeGroupRanges(svg).find((candidate) => candidate.id === id);
     return range ? svg.slice(range.start, range.end) : '';
   }
-  const path = svg.match(new RegExp(`<path\\s+[^>]*\\bdata-edge-id="${safe}"[^>]*/>`))?.[0] || '';
-  const label = svg.match(new RegExp(`<g\\s+[^>]*\\bdata-edge-id="${safe}"[^>]*>[\\s\\S]*?<\\/g>`))?.[0] || '';
+  let path = '';
+  let label = '';
+  for (const match of svg.matchAll(/<path\s+[^>]*\bdata-edge-id="([^"]+)"[^>]*\/>/g)) {
+    if (match[1] === id) {
+      path = match[0];
+      break;
+    }
+  }
+  for (const match of svg.matchAll(/<g\s+[^>]*\bdata-edge-id="([^"]+)"[^>]*>[\s\S]*?<\/g>/g)) {
+    if (match[1] === id) {
+      label = match[0];
+      break;
+    }
+  }
   return [path, label].filter(Boolean).join('\n');
 }
 
@@ -639,11 +658,15 @@ function reviewIdentity(row) {
 
 function reviewTargetTags(deltaMarkup, row) {
   const { attribute, value } = reviewIdentity(row);
-  const safeValue = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const identity = new RegExp(`\\b${attribute}="${safeValue}"`);
-  return [...deltaMarkup.matchAll(/<([a-z][\w:-]*)\s+[^>]*>/g)]
-    .map((match) => ({ name: match[1], tag: match[0] }))
-    .filter(({ tag }) => identity.test(tag));
+  // 完整解析屬性名稱與雙引號／單引號值，避免 foo:data-node-id="x" 或單引號註解文字誤判為目標屬性
+  return [...deltaMarkup.matchAll(/<([a-z][\w:-]*)\s+([^>]*)>/g)]
+    .map((match) => ({ name: match[1], tag: match[0], attrs: match[2] }))
+    .filter(({ attrs }) => {
+      for (const attrMatch of attrs.matchAll(/\b([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        if (attrMatch[1] === attribute && attrMatch[2] === value) return true;
+      }
+      return false;
+    });
 }
 
 function primaryReviewTags(deltaMarkup, row) {
@@ -1178,7 +1201,12 @@ export function validateArchitectureDeltaHtml(html, receipt) {
       svgDepth += 1;
     }
   }
-  if (!['base', 'delta', 'head'].every((id) => (html.match(new RegExp(`<section class="canvas" data-view="${id}"`, 'g')) || []).length === 1)) failures.push('expected one Before, Delta, and After canvas');
+  const baseCanvasCount = (html.match(/<section class="canvas" data-view="base"/g) || []).length;
+  const deltaCanvasCount = (html.match(/<section class="canvas" data-view="delta"/g) || []).length;
+  const headCanvasCount = (html.match(/<section class="canvas" data-view="head"/g) || []).length;
+  if (baseCanvasCount !== 1 || deltaCanvasCount !== 1 || headCanvasCount !== 1) {
+    failures.push('expected one Before, Delta, and After canvas');
+  }
   if ((html.match(/class="snapshot-frame" title="Before architecture explorer"/g) || []).length !== 1
     || (html.match(/class="snapshot-frame" title="After architecture explorer"/g) || []).length !== 1) {
     failures.push('Before and After must preserve one complete architecture explorer each');

@@ -270,8 +270,13 @@ async function readLimited(response, maximum) {
 }
 
 function attribute(tag, name) {
-  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
-  return match ? (match[1] ?? match[2] ?? match[3] ?? '') : '';
+  const targetName = name.toLowerCase();
+  for (const match of tag.matchAll(/\b([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    if (match[1].toLowerCase() === targetName) {
+      return match[2] ?? match[3] ?? match[4] ?? '';
+    }
+  }
+  return '';
 }
 
 function iconCandidates(html, pageUrl) {
