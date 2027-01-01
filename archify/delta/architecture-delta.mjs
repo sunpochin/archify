@@ -658,10 +658,11 @@ function reviewIdentity(row) {
 
 function reviewTargetTags(deltaMarkup, row) {
   const { attribute, value } = reviewIdentity(row);
+  // 完整解析屬性名稱與雙引號／單引號值，避免 foo:data-node-id="x" 或單引號註解文字誤判為目標屬性
   return [...deltaMarkup.matchAll(/<([a-z][\w:-]*)\s+([^>]*)>/g)]
     .map((match) => ({ name: match[1], tag: match[0], attrs: match[2] }))
     .filter(({ attrs }) => {
-      for (const attrMatch of attrs.matchAll(/\b([\w-]+)="([^"]*)"/g)) {
+      for (const attrMatch of attrs.matchAll(/\b([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
         if (attrMatch[1] === attribute && attrMatch[2] === value) return true;
       }
       return false;

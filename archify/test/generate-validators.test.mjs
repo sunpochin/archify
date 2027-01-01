@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { workflow as validateWorkflow } from '../renderers/shared/generated-validators.mjs';
+import { validateSchema } from '../renderers/shared/validator.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skillRoot = path.resolve(__dirname, '..');
@@ -55,5 +56,31 @@ test('validator freshness check accepts CRLF checkouts', () => {
     assert.equal(result.status, 0, result.stderr);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+// 確保 validator.mjs 的 annotatedPath 支援無原型物件並安全擋下原型鏈鍵名
+test('validateSchema annotates paths safely for null-prototype and prototype-key inputs', () => {
+  const nullProtoDoc = Object.assign(Object.create(null), workflowDocument(2));
+  nullProtoDoc.nodes = [
+    Object.assign(Object.create(null), { id: 'step', lane: 'main', col: -1, type: 'backend', label: 'Step' }),
+  ];
+  assert.throws(
+    () => validateSchema('workflow', nullProtoDoc),
+    (error) => {
+      assert.match(error.message, /\/nodes\/0\/col \(id\/label: "step"\)/);
+      return true;
+    },
+  );
+
+  for (const dangerousKey of ['__proto__', 'constructor', 'prototype']) {
+    const raw = JSON.parse(`{"schema_version":2,"diagram_type":"workflow","meta":{"title":"Test"},"lanes":[{"id":"main","label":"Main"}],"nodes":[{"id":"step","lane":"main","col":0,"type":"backend","label":"Step"}],"edges":[],"${dangerousKey}":{"id":"leak"}}`);
+    assert.throws(
+      () => validateSchema('workflow', raw),
+      (error) => {
+        assert.doesNotMatch(error.message, /"leak"/);
+        return true;
+      },
+    );
   }
 });
